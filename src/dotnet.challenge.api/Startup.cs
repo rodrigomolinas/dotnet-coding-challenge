@@ -2,6 +2,7 @@ using dotnet.challenge.api.Background;
 using dotnet.challenge.api.Services;
 using dotnet.challenge.data.Cache;
 using dotnet.challenge.data.Entities;
+using System.Text.Json.Serialization;
 using Microsoft.OpenApi.Models;
 
 namespace dotnet.challenge.api;
@@ -17,7 +18,10 @@ public class Startup
 
     public void ConfigureServices(IServiceCollection services)
     {
-        services.AddControllers();
+        // The spec defines Reservation.Status as a string (Active|Confirmed|Released|Expired);
+        // without this the enum serialises as 0..3.
+        services.AddControllers()
+            .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen(c =>
