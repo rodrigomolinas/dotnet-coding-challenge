@@ -1,3 +1,4 @@
+using dotnet.challenge.api.Models;
 using dotnet.challenge.api.Services;
 using dotnet.challenge.data.Cache;
 using dotnet.challenge.data.Entities;
@@ -18,7 +19,7 @@ public class InventoryLifecycleTests
     private static async Task<int> StockAsync(InventoryService svc, Guid productId)
         => (await svc.GetProductAsync(productId))!.Stock;
 
-    private static async Task<(InventoryService Svc, Guid ProductId, Reservation Reservation)> ReservedAsync(
+    private static async Task<(InventoryService Svc, Guid ProductId, ReservationResponse Reservation)> ReservedAsync(
         int stock, int quantity, int ttlSeconds)
     {
         var svc = NewService();

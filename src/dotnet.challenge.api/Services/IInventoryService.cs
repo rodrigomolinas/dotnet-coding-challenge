@@ -1,4 +1,4 @@
-using dotnet.challenge.data.Entities;
+using dotnet.challenge.api.Models;
 
 namespace dotnet.challenge.api.Services;
 
@@ -26,13 +26,13 @@ public enum ReleaseResult
 
 public interface IInventoryService
 {
-    Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default);
+    Task<ProductResponse> CreateProductAsync(string name, int stock, CancellationToken ct = default);
 
-    Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default);
+    Task<ProductResponse?> GetProductAsync(Guid id, CancellationToken ct = default);
 
-    Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default);
+    Task<(ReserveResult Result, ReservationResponse? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default);
 
-    Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default);
+    Task<ReservationResponse?> GetReservationAsync(Guid id, CancellationToken ct = default);
 
     Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default);
 

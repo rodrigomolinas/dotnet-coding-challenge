@@ -1,4 +1,5 @@
 using dotnet.challenge.api.Background;
+using dotnet.challenge.api.Models;
 using dotnet.challenge.api.Services;
 using dotnet.challenge.data.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -42,10 +43,10 @@ public class SweeperLifecycleTests
             }
         }
 
-        public Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ProductResponse> CreateProductAsync(string name, int stock, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ProductResponse?> GetProductAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<(ReserveResult Result, ReservationResponse? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ReservationResponse?> GetReservationAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ReleaseResult> ReleaseAsync(Guid reservationId, CancellationToken ct = default) => throw new NotSupportedException();
     }

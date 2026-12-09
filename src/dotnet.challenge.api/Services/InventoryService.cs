@@ -1,3 +1,4 @@
+using dotnet.challenge.api.Models;
 using dotnet.challenge.data.Cache;
 using dotnet.challenge.data.Entities;
 
@@ -21,7 +22,7 @@ public class InventoryService : IInventoryService
         _reservations = reservations;
     }
 
-    public async Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default)
+    public async Task<ProductResponse> CreateProductAsync(string name, int stock, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         var product = new Product
@@ -30,8 +31,9 @@ public class InventoryService : IInventoryService
             Name = name,
             Stock = stock
         };
+        var response = ProductResponse.From(product); // before publishing: nobody else holds it yet
         await _products.AddAsync(product.Id, product);
-        return product;
+        return response;
     }
 
     // Gate rules: every method below takes the gate exactly once, at its entry point, and
@@ -42,16 +44,17 @@ public class InventoryService : IInventoryService
     // anything has been mutated. Once the gate is held a method runs to completion, so a
     // cancelled request can never leave state half-applied (e.g. stock taken, no reservation).
     // The sweep may additionally stop between reservations, since each settle is atomic.
-    public async Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default)
+    public async Task<ProductResponse?> GetProductAsync(Guid id, CancellationToken ct = default)
     {
         using var _ = await AcquireAsync(ct);
         // ponytail: settling scans every reservation, O(n) per call. Index due reservations
         // by expiry (e.g. a PriorityQueue) if reservation counts get large.
         await SettleAllDueLockedAsync();
-        return await _products.GetAsync(id);
+        var product = await _products.GetAsync(id);
+        return product is null ? null : ProductResponse.From(product);
     }
 
-    public async Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(
+    public async Task<(ReserveResult Result, ReservationResponse? Reservation)> TryReserveAsync(
         Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default)
     {
         // Read-check-decrement-insert must be atomic, otherwise concurrent callers
@@ -88,18 +91,20 @@ public class InventoryService : IInventoryService
         };
         await _reservations.AddAsync(reservation.Id, reservation);
 
-        return (ReserveResult.Success, reservation);
+        return (ReserveResult.Success, ReservationResponse.From(reservation));
     }
 
-    public async Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default)
+    public async Task<ReservationResponse?> GetReservationAsync(Guid id, CancellationToken ct = default)
     {
         using var _ = await AcquireAsync(ct);
         var reservation = await _reservations.GetAsync(id);
-        if (reservation is not null)
+        if (reservation is null)
         {
-            await SettleLockedAsync(reservation);
+            return null;
         }
-        return reservation;
+
+        await SettleLockedAsync(reservation);
+        return ReservationResponse.From(reservation);
     }
 
     public async Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default)
