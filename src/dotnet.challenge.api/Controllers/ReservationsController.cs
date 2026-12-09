@@ -22,7 +22,8 @@ public class ReservationsController : ControllerBase
         // [Required] is a no-op on a non-nullable Guid: an omitted productId arrives as Guid.Empty.
         if (request.ProductId == Guid.Empty)
         {
-            return BadRequest(new { error = "ProductId is required." });
+            ModelState.AddModelError(nameof(request.ProductId), "The ProductId field is required.");
+            return ValidationProblem(ModelState);
         }
 
         var (result, reservation) = await _inventory.TryReserveAsync(
@@ -34,10 +35,10 @@ public class ReservationsController : ControllerBase
                 return CreatedAtAction(nameof(GetReservation), new { id = reservation!.Id }, reservation);
 
             case ReserveResult.ProductNotFound:
-                return NotFound(new { error = "Product not found." });
+                return Problem(statusCode: StatusCodes.Status404NotFound, detail: "Product not found.");
 
             case ReserveResult.InsufficientStock:
-                return Conflict(new { error = "Insufficient stock." });
+                return Problem(statusCode: StatusCodes.Status409Conflict, detail: "Insufficient stock.");
 
             default:
                 return StatusCode(StatusCodes.Status500InternalServerError);
@@ -64,7 +65,8 @@ public class ReservationsController : ControllerBase
             ConfirmResult.Success => Ok(),
             ConfirmResult.AlreadyConfirmed => Ok(),
             ConfirmResult.NotFound => NotFound(),
-            ConfirmResult.IllegalState => Conflict(new { error = "Reservation is not in a confirmable state." }),
+            ConfirmResult.IllegalState => Problem(
+                statusCode: StatusCodes.Status409Conflict, detail: "Reservation is not in a confirmable state."),
             _ => StatusCode(StatusCodes.Status500InternalServerError)
         };
     }

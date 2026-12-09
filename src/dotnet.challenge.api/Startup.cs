@@ -31,6 +31,9 @@ public class Startup
 
         services.AddSingleton<ISimpleObjectCache<Guid, Product>, SimpleObjectCache<Guid, Product>>();
         services.AddSingleton<ISimpleObjectCache<Guid, Reservation>, SimpleObjectCache<Guid, Reservation>>();
+        services.AddSingleton(TimeProvider.System);
+        // Must stay a singleton: the gate that makes reserve/confirm/release/expiry atomic
+        // lives on this instance, while the state it guards lives in the singleton caches.
         services.AddSingleton<IInventoryService, InventoryService>();
 
         services.AddHostedService<ReservationExpirySweeper>();

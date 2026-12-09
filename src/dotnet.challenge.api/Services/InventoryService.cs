@@ -8,6 +8,7 @@ public class InventoryService : IInventoryService
 {
     private readonly ISimpleObjectCache<Guid, Product> _products;
     private readonly ISimpleObjectCache<Guid, Reservation> _reservations;
+    private readonly TimeProvider _time;
 
     // ponytail: one global gate serialises every stock/status mutation (also used by
     // confirm/release/sweep). Ceiling: no parallelism across products; upgrade to
@@ -16,14 +17,17 @@ public class InventoryService : IInventoryService
 
     public InventoryService(
         ISimpleObjectCache<Guid, Product> products,
-        ISimpleObjectCache<Guid, Reservation> reservations)
+        ISimpleObjectCache<Guid, Reservation> reservations,
+        TimeProvider? time = null)
     {
         _products = products;
         _reservations = reservations;
+        _time = time ?? TimeProvider.System;
     }
 
     public async Task<ProductResponse> CreateProductAsync(string name, int stock, CancellationToken ct = default)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(stock);
         ct.ThrowIfCancellationRequested();
         var product = new Product
         {
@@ -57,6 +61,11 @@ public class InventoryService : IInventoryService
     public async Task<(ReserveResult Result, ReservationResponse? Reservation)> TryReserveAsync(
         Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default)
     {
+        // Guarded here, not only by the request DTO: a non-positive quantity would add stock,
+        // and a non-positive TTL would create a reservation that is already expired.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ttlSeconds);
+
         // Read-check-decrement-insert must be atomic, otherwise concurrent callers
         // pass the stock check together and oversell.
         using var _ = await AcquireAsync(ct);
@@ -79,7 +88,7 @@ public class InventoryService : IInventoryService
         product.Stock -= quantity;
         await _products.UpdateAsync(productId, product);
 
-        var now = DateTime.UtcNow;
+        var now = _time.GetUtcNow().UtcDateTime;
         var reservation = new Reservation
         {
             Id = Guid.NewGuid(),
@@ -126,6 +135,7 @@ public class InventoryService : IInventoryService
                 return ConfirmResult.AlreadyConfirmed;
             case ReservationStatus.Active:
                 reservation.Status = ReservationStatus.Confirmed;
+                await _reservations.UpdateAsync(reservation.Id, reservation);
                 return ConfirmResult.Success;
             default: // Released, Expired
                 return ConfirmResult.IllegalState;
@@ -153,6 +163,7 @@ public class InventoryService : IInventoryService
 
         // Active or Confirmed.
         reservation.Status = ReservationStatus.Released;
+        await _reservations.UpdateAsync(reservation.Id, reservation);
         await RestoreStockLockedAsync(reservation);
         return ReleaseResult.Success;
     }
@@ -189,6 +200,7 @@ public class InventoryService : IInventoryService
         if (reservation.Status == ReservationStatus.Active && IsExpired(reservation))
         {
             reservation.Status = ReservationStatus.Expired;
+            await _reservations.UpdateAsync(reservation.Id, reservation);
             await RestoreStockLockedAsync(reservation);
         }
     }
@@ -213,11 +225,7 @@ public class InventoryService : IInventoryService
         }
     }
 
-    /// <summary>
-    /// True if the reservation's expiry has passed.
-    /// </summary>
-    public static bool IsExpired(Reservation reservation)
-    {
-        return reservation.ExpiresAt < DateTime.UtcNow;
-    }
+    // Both sides are UTC: ExpiresAt is stamped from the same clock.
+    private bool IsExpired(Reservation reservation)
+        => reservation.ExpiresAt < _time.GetUtcNow().UtcDateTime;
 }

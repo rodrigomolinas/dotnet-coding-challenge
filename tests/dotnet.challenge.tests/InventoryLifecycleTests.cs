@@ -7,24 +7,35 @@ namespace dotnet.challenge.tests;
 
 public class InventoryLifecycleTests
 {
-    // A negative TTL yields an already-lapsed reservation, so expiry is deterministic
-    // and the tests never sleep.
-    private const int Lapsed = -1;
-    private const int Live = 60;
+    // Reservations are made with a 60s TTL; "lapsed" ones then have the clock moved past
+    // it, so expiry is deterministic and the tests never sleep.
+    private const int Ttl = 60;
+    private const bool Lapsed = true;
+    private const bool Live = false;
 
-    private static InventoryService NewService() => new(
+    // xUnit creates a fresh instance per test, so each test gets its own clock.
+    private readonly ManualClock _clock = new();
+
+    private void LapseAll() => _clock.Advance(TimeSpan.FromSeconds(Ttl + 1));
+
+    private InventoryService NewService() => new(
         new SimpleObjectCache<Guid, Product>(),
-        new SimpleObjectCache<Guid, Reservation>());
+        new SimpleObjectCache<Guid, Reservation>(),
+        _clock);
 
     private static async Task<int> StockAsync(InventoryService svc, Guid productId)
         => (await svc.GetProductAsync(productId))!.Stock;
 
-    private static async Task<(InventoryService Svc, Guid ProductId, ReservationResponse Reservation)> ReservedAsync(
-        int stock, int quantity, int ttlSeconds)
+    private async Task<(InventoryService Svc, Guid ProductId, ReservationResponse Reservation)> ReservedAsync(
+        int stock, int quantity, bool lapsed)
     {
         var svc = NewService();
         var product = await svc.CreateProductAsync("Widget", stock);
-        var (_, reservation) = await svc.TryReserveAsync(product.Id, quantity, ttlSeconds);
+        var (_, reservation) = await svc.TryReserveAsync(product.Id, quantity, Ttl);
+        if (lapsed)
+        {
+            LapseAll();
+        }
         return (svc, product.Id, reservation!);
     }
 
@@ -141,8 +152,8 @@ public class InventoryLifecycleTests
     {
         var svc = NewService();
         var product = await svc.CreateProductAsync("Widget", 10);
-        var (_, live) = await svc.TryReserveAsync(product.Id, 2, Live);
-        var (_, confirmed) = await svc.TryReserveAsync(product.Id, 3, Live);
+        var (_, live) = await svc.TryReserveAsync(product.Id, 2, Ttl);
+        var (_, confirmed) = await svc.TryReserveAsync(product.Id, 3, Ttl);
         await svc.ConfirmAsync(confirmed!.Id);
 
         await svc.SweepExpiredAsync();
@@ -157,7 +168,7 @@ public class InventoryLifecycleTests
     {
         var (svc, productId, _) = await ReservedAsync(stock: 1, quantity: 1, Lapsed);
 
-        var (result, _) = await svc.TryReserveAsync(productId, 1, Live);
+        var (result, _) = await svc.TryReserveAsync(productId, 1, Ttl);
 
         result.Should().Be(ReserveResult.Success);
     }
@@ -174,6 +185,74 @@ public class InventoryLifecycleTests
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
+    // ---- Service guards its own invariants, not just the HTTP DTO ----
+
+    [Theory]
+    [InlineData(0, Ttl)]
+    [InlineData(-5, Ttl)]
+    [InlineData(1, 0)]
+    [InlineData(1, -1)]
+    public async Task Reserve_RejectsNonPositiveQuantityOrTtl_WithoutTouchingStock(int quantity, int ttlSeconds)
+    {
+        var svc = NewService();
+        var product = await svc.CreateProductAsync("Widget", 5);
+
+        var act = () => svc.TryReserveAsync(product.Id, quantity, ttlSeconds);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        (await StockAsync(svc, product.Id)).Should().Be(5);
+    }
+
+    [Fact]
+    public async Task CreateProduct_RejectsNegativeStock()
+    {
+        var act = () => NewService().CreateProductAsync("Widget", -1);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    // ---- Status changes are written back, not just mutated on the cached object ----
+
+    [Fact]
+    public async Task StatusChanges_ArePersisted_EvenWhenTheCacheReturnsCopies()
+    {
+        var products = new CopyingCache<Product>(p => new Product { Id = p.Id, Name = p.Name, Stock = p.Stock });
+        var reservations = new CopyingCache<Reservation>(r => new Reservation
+        {
+            Id = r.Id, ProductId = r.ProductId, Quantity = r.Quantity,
+            CreatedAt = r.CreatedAt, ExpiresAt = r.ExpiresAt, Status = r.Status
+        });
+        var svc = new InventoryService(products, reservations, _clock);
+        var product = await svc.CreateProductAsync("Widget", 10);
+        var (_, toConfirm) = await svc.TryReserveAsync(product.Id, 1, Ttl);
+        var (_, toRelease) = await svc.TryReserveAsync(product.Id, 2, Ttl);
+        var (_, toExpire) = await svc.TryReserveAsync(product.Id, 3, Ttl);
+
+        await svc.ConfirmAsync(toConfirm!.Id);
+        await svc.ReleaseAsync(toRelease!.Id);
+        LapseAll();
+        await svc.SweepExpiredAsync();
+
+        (await svc.GetReservationAsync(toConfirm.Id))!.Status.Should().Be(ReservationStatus.Confirmed);
+        (await svc.GetReservationAsync(toRelease.Id))!.Status.Should().Be(ReservationStatus.Released);
+        (await svc.GetReservationAsync(toExpire!.Id))!.Status.Should().Be(ReservationStatus.Expired);
+        (await StockAsync(svc, product.Id)).Should().Be(9, "only the confirmed unit stays taken");
+        (await svc.ReleaseAsync(toExpire.Id)).Should().Be(ReleaseResult.AlreadyReleased, "expiry must not be re-settled");
+        (await StockAsync(svc, product.Id)).Should().Be(9);
+    }
+
+    /// <summary>Hands out copies, like any real store would, so in-place mutation is lost.</summary>
+    private sealed class CopyingCache<T>(Func<T, T> copy) : ISimpleObjectCache<Guid, T> where T : class
+    {
+        private readonly SimpleObjectCache<Guid, T> _inner = new();
+
+        public Task AddAsync(Guid key, T value) => _inner.AddAsync(key, copy(value));
+        public Task DeleteAsync(Guid key) => _inner.DeleteAsync(key);
+        public async Task<T?> GetAsync(Guid key) => await _inner.GetAsync(key) is { } v ? copy(v) : null;
+        public async Task<IEnumerable<T>> GetAllAsync() => (await _inner.GetAllAsync()).Select(copy).ToList();
+        public Task UpdateAsync(Guid key, T value) => _inner.UpdateAsync(key, copy(value));
+    }
+
     // ---- Races: release / confirm / sweep / expiry on the same reservations ----
 
     [Fact]
@@ -186,9 +265,10 @@ public class InventoryLifecycleTests
             var ids = new List<Guid>();
             for (var i = 0; i < 10; i++)
             {
-                var (_, r) = await svc.TryReserveAsync(product.Id, 1, Lapsed);
+                var (_, r) = await svc.TryReserveAsync(product.Id, 1, Ttl);
                 ids.Add(r!.Id);
             }
+            LapseAll();
 
             var start = NewStartSignal();
             var tasks = ids.SelectMany(id => new Task[]
