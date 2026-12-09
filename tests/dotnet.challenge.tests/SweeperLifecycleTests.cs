@@ -42,11 +42,11 @@ public class SweeperLifecycleTests
             }
         }
 
-        public Task<Product> CreateProductAsync(string name, int stock) => throw new NotSupportedException();
-        public Task<Product?> GetProductAsync(Guid id) => throw new NotSupportedException();
-        public Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds) => throw new NotSupportedException();
-        public Task<Reservation?> GetReservationAsync(Guid id) => throw new NotSupportedException();
-        public Task<ConfirmResult> ConfirmAsync(Guid reservationId) => throw new NotSupportedException();
-        public Task<ReleaseResult> ReleaseAsync(Guid reservationId) => throw new NotSupportedException();
+        public Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ReleaseResult> ReleaseAsync(Guid reservationId, CancellationToken ct = default) => throw new NotSupportedException();
     }
 }

@@ -17,7 +17,7 @@ public class ReservationsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> CreateReservation([FromBody] CreateReservationRequest request)
+    public async Task<IActionResult> CreateReservation([FromBody] CreateReservationRequest request, CancellationToken ct = default)
     {
         // [Required] is a no-op on a non-nullable Guid: an omitted productId arrives as Guid.Empty.
         if (request.ProductId == Guid.Empty)
@@ -26,7 +26,7 @@ public class ReservationsController : ControllerBase
         }
 
         var (result, reservation) = await _inventory.TryReserveAsync(
-            request.ProductId, request.Quantity, request.TtlSeconds);
+            request.ProductId, request.Quantity, request.TtlSeconds, ct);
 
         switch (result)
         {
@@ -45,9 +45,9 @@ public class ReservationsController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
-    public async Task<IActionResult> GetReservation(Guid id)
+    public async Task<IActionResult> GetReservation(Guid id, CancellationToken ct = default)
     {
-        var reservation = await _inventory.GetReservationAsync(id);
+        var reservation = await _inventory.GetReservationAsync(id, ct);
         if (reservation is null)
         {
             return NotFound();
@@ -56,9 +56,9 @@ public class ReservationsController : ControllerBase
     }
 
     [HttpPost("{id:guid}/confirm")]
-    public async Task<IActionResult> Confirm(Guid id)
+    public async Task<IActionResult> Confirm(Guid id, CancellationToken ct = default)
     {
-        var result = await _inventory.ConfirmAsync(id);
+        var result = await _inventory.ConfirmAsync(id, ct);
         return result switch
         {
             ConfirmResult.Success => Ok(),
@@ -70,9 +70,9 @@ public class ReservationsController : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
-    public async Task<IActionResult> Release(Guid id)
+    public async Task<IActionResult> Release(Guid id, CancellationToken ct = default)
     {
-        var result = await _inventory.ReleaseAsync(id);
+        var result = await _inventory.ReleaseAsync(id, ct);
         return result switch
         {
             ReleaseResult.Success => NoContent(),

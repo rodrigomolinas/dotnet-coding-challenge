@@ -21,8 +21,9 @@ public class InventoryService : IInventoryService
         _reservations = reservations;
     }
 
-    public async Task<Product> CreateProductAsync(string name, int stock)
+    public async Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var product = new Product
         {
             Id = Guid.NewGuid(),
@@ -36,9 +37,14 @@ public class InventoryService : IInventoryService
     // Gate rules: every method below takes the gate exactly once, at its entry point, and
     // holds it via `using` until it returns. SemaphoreSlim is not reentrant, so the private
     // *Locked helpers never take the gate themselves; they assume the caller holds it.
-    public async Task<Product?> GetProductAsync(Guid id)
+    //
+    // Cancellation rules: the token is honoured only while WAITING for the gate, i.e. before
+    // anything has been mutated. Once the gate is held a method runs to completion, so a
+    // cancelled request can never leave state half-applied (e.g. stock taken, no reservation).
+    // The sweep may additionally stop between reservations, since each settle is atomic.
+    public async Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default)
     {
-        using var _ = await AcquireAsync();
+        using var _ = await AcquireAsync(ct);
         // ponytail: settling scans every reservation, O(n) per call. Index due reservations
         // by expiry (e.g. a PriorityQueue) if reservation counts get large.
         await SettleAllDueLockedAsync();
@@ -46,11 +52,11 @@ public class InventoryService : IInventoryService
     }
 
     public async Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(
-        Guid productId, int quantity, int ttlSeconds)
+        Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default)
     {
         // Read-check-decrement-insert must be atomic, otherwise concurrent callers
         // pass the stock check together and oversell.
-        using var _ = await AcquireAsync();
+        using var _ = await AcquireAsync(ct);
 
         // Return lapsed-but-unswept stock first, so we never reject a reservation the
         // sweeper simply hasn't gotten to yet.
@@ -85,9 +91,9 @@ public class InventoryService : IInventoryService
         return (ReserveResult.Success, reservation);
     }
 
-    public async Task<Reservation?> GetReservationAsync(Guid id)
+    public async Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default)
     {
-        using var _ = await AcquireAsync();
+        using var _ = await AcquireAsync(ct);
         var reservation = await _reservations.GetAsync(id);
         if (reservation is not null)
         {
@@ -96,9 +102,9 @@ public class InventoryService : IInventoryService
         return reservation;
     }
 
-    public async Task<ConfirmResult> ConfirmAsync(Guid reservationId)
+    public async Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default)
     {
-        using var _ = await AcquireAsync();
+        using var _ = await AcquireAsync(ct);
 
         var reservation = await _reservations.GetAsync(reservationId);
         if (reservation is null)
@@ -121,9 +127,9 @@ public class InventoryService : IInventoryService
         }
     }
 
-    public async Task<ReleaseResult> ReleaseAsync(Guid reservationId)
+    public async Task<ReleaseResult> ReleaseAsync(Guid reservationId, CancellationToken ct = default)
     {
-        using var _ = await AcquireAsync();
+        using var _ = await AcquireAsync(ct);
 
         var reservation = await _reservations.GetAsync(reservationId);
         if (reservation is null)
@@ -152,7 +158,7 @@ public class InventoryService : IInventoryService
         await SettleAllDueLockedAsync(ct);
     }
 
-    private async Task<IDisposable> AcquireAsync(CancellationToken ct = default)
+    private async Task<IDisposable> AcquireAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
         return new GateReleaser(_gate);

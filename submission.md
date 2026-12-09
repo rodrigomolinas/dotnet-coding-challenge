@@ -33,3 +33,7 @@ Design note: the lazy settle and the sweeper deliberately overlap. Lazy settle o
 ## Additional finding: `Reservation.Status` serialised as a number
 
 The spec defines `Status` as a string (`Active|Confirmed|Released|Expired`) but the default System.Text.Json behaviour emitted the enum as `0..3`, which unit tests that call controllers directly cannot see; I registered `JsonStringEnumConverter` on the MVC JSON options in `Startup` (rather than annotating the entity, to keep serialisation out of the data project) and added `JsonContractTests`, which serialises with the real app's options, after finding it by exercising the running API over HTTP.
+
+## Cancellation
+
+Only the sweeper carried a `CancellationToken`, so an aborted HTTP request kept waiting for the gate and then did its work for nobody; every `IInventoryService` method and controller action now accepts a token (ASP.NET binds `RequestAborted` automatically) and passes it to `SemaphoreSlim.WaitAsync`, deliberately honouring it only while waiting for the gate and never after acquiring it, so a cancelled request can never leave state half-applied (stock taken but no reservation), with the sweep also allowed to stop between reservations since each settle is atomic; the token is not passed to the in-memory cache, whose operations complete synchronously, and `CancellationTests` cover pre-cancelled calls, controller propagation and cancelling a waiter while another request holds the gate.

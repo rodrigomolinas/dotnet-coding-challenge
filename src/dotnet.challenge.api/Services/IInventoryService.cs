@@ -26,17 +26,17 @@ public enum ReleaseResult
 
 public interface IInventoryService
 {
-    Task<Product> CreateProductAsync(string name, int stock);
+    Task<Product> CreateProductAsync(string name, int stock, CancellationToken ct = default);
 
-    Task<Product?> GetProductAsync(Guid id);
+    Task<Product?> GetProductAsync(Guid id, CancellationToken ct = default);
 
-    Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds);
+    Task<(ReserveResult Result, Reservation? Reservation)> TryReserveAsync(Guid productId, int quantity, int ttlSeconds, CancellationToken ct = default);
 
-    Task<Reservation?> GetReservationAsync(Guid id);
+    Task<Reservation?> GetReservationAsync(Guid id, CancellationToken ct = default);
 
-    Task<ConfirmResult> ConfirmAsync(Guid reservationId);
+    Task<ConfirmResult> ConfirmAsync(Guid reservationId, CancellationToken ct = default);
 
-    Task<ReleaseResult> ReleaseAsync(Guid reservationId);
+    Task<ReleaseResult> ReleaseAsync(Guid reservationId, CancellationToken ct = default);
 
     Task SweepExpiredAsync(CancellationToken ct = default);
 }
