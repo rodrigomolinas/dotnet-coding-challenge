@@ -19,6 +19,12 @@ public class ReservationsController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> CreateReservation([FromBody] CreateReservationRequest request)
     {
+        // [Required] is a no-op on a non-nullable Guid: an omitted productId arrives as Guid.Empty.
+        if (request.ProductId == Guid.Empty)
+        {
+            return BadRequest(new { error = "ProductId is required." });
+        }
+
         var (result, reservation) = await _inventory.TryReserveAsync(
             request.ProductId, request.Quantity, request.TtlSeconds);
 
@@ -31,7 +37,7 @@ public class ReservationsController : ControllerBase
                 return NotFound(new { error = "Product not found." });
 
             case ReserveResult.InsufficientStock:
-                return Ok(new { error = "Insufficient stock." });
+                return Conflict(new { error = "Insufficient stock." });
 
             default:
                 return StatusCode(StatusCodes.Status500InternalServerError);

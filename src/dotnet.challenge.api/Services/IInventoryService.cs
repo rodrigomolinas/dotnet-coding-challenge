@@ -38,5 +38,5 @@ public interface IInventoryService
 
     Task<ReleaseResult> ReleaseAsync(Guid reservationId);
 
-    Task SweepExpiredAsync();
+    Task SweepExpiredAsync(CancellationToken ct = default);
 }

@@ -1,0 +1,25 @@
+# Submission
+
+## 1. Unsafe cache
+
+`SimpleObjectCache` was backed by a plain `Dictionary` that is shared as a singleton across all requests and the background sweeper, so concurrent writes could corrupt it (lost entries, exceptions, hangs); I replaced it with `ConcurrentDictionary` (keeping `UpdateAsync` a no-op for missing keys), which makes every cache operation atomic without changing the interface.
+
+## 2. TOCTOU race in reserve
+
+`TryReserveAsync` read the shared `Product`, checked `Stock < quantity`, then decremented it as separate steps, so concurrent callers could all pass the check and oversell or lose decrements (a thread-safe cache doesn't protect the mutable objects inside it); I wrapped the whole read-check-decrement-insert in a single `SemaphoreSlim` gate (not `lock`, since it awaits inside), making it atomic and exact, at the cost of serialising all products behind one lock, which is acceptable for an in-memory store and can be upgraded to per-product locks or a conditional-update database if throughput matters.
+
+## 3. `DateTime.Now` vs `UtcNow` in expiry
+
+`IsExpired` compared the UTC-based `ExpiresAt` against local `DateTime.Now`, so on any non-UTC server reservations expire early (east of UTC) or linger past their TTL (west of UTC), which breaks rule 2; I changed it to `DateTime.UtcNow` so both sides of the comparison use the same clock, and added `ExpiryTests`, which fails on any non-UTC machine without the fix (I deliberately skipped injecting `TimeProvider` to keep the diff small).
+
+## 4. Sweeper lifecycle: `Thread.Sleep`, ignored token, no-op `StopAsync`
+
+`ReservationExpirySweeper` ran a fire-and-forget `while (true)` that pinned a thread-pool thread with `Thread.Sleep`, blocked on `SweepExpiredAsync().GetAwaiter().GetResult()`, never read its token, and had a no-op `StopAsync`, so it could not be stopped and could be killed mid-sweep on shutdown (the `StartAsync` token only covers startup, so merely honouring it would not have helped); I rewrote it as a `BackgroundService` using `PeriodicTimer` and `await`, passing the host's `stoppingToken` through a new `CancellationToken` parameter on `SweepExpiredAsync` so shutdown cancels an in-flight sweep and the loop exits, keeping a per-sweep catch so one failure doesn't stop the host, and added `SweeperLifecycleTests` to prove `StopAsync` cancels the sweep and ends the loop.
+
+## 5. Wrong HTTP status on insufficient stock
+
+`CreateReservation` mapped `ReserveResult.InsufficientStock` to `Ok(...)`, so a failed reservation came back as `200 OK` with an error body, which clients and retry/monitoring tooling read as success and which contradicts the spec's `409 Conflict` (and the `Conflict` already used for illegal state in `Confirm`); I changed it to `Conflict(...)` and added `ReservationsControllerTests` pinning both the 409 and the 201 success path.
+
+## Additional finding: `[Required]` is a no-op on `Guid`
+
+`CreateReservationRequest.ProductId` is a non-nullable `Guid`, so `[Required]` never fires and an omitted `productId` arrives as `Guid.Empty`, producing a misleading `404` instead of the `400` the spec requires for a body that fails validation; I added an explicit `Guid.Empty` check in `CreateReservation` returning `400` (server-assigned ids are never `Guid.Empty`, so it can never be valid), choosing this over `Guid?` + `[Required]` to avoid touching the model and Swagger schema, at the cost of validation living in the action rather than declaratively, with a test in `ReservationsControllerTests`.

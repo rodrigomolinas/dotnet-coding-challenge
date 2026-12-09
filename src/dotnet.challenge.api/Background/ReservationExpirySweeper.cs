@@ -6,41 +6,41 @@ namespace dotnet.challenge.api.Background;
 /// Periodically sweeps Active reservations whose ExpiresAt has passed and returns
 /// their quantity to the owning product's Stock.
 /// </summary>
-public class ReservationExpirySweeper : IHostedService
+public class ReservationExpirySweeper : BackgroundService
 {
-    private readonly IServiceProvider _services;
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
+
+    // IInventoryService is a singleton, so it can be injected directly (no scope needed).
+    private readonly IInventoryService _inventory;
     private readonly ILogger<ReservationExpirySweeper> _logger;
 
-    public ReservationExpirySweeper(IServiceProvider services, ILogger<ReservationExpirySweeper> logger)
+    public ReservationExpirySweeper(IInventoryService inventory, ILogger<ReservationExpirySweeper> logger)
     {
-        _services = services;
+        _inventory = inventory;
         _logger = logger;
     }
 
-    public Task StartAsync(CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _ = Task.Run(() => Loop(cancellationToken));
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    private void Loop(CancellationToken ct)
-    {
-        while (true)
+        using var timer = new PeriodicTimer(Interval);
+        try
         {
-            Thread.Sleep(TimeSpan.FromSeconds(1));
-
-            try
+            while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                using var scope = _services.CreateScope();
-                var inventory = scope.ServiceProvider.GetRequiredService<IInventoryService>();
-                inventory.SweepExpiredAsync().GetAwaiter().GetResult();
+                try
+                {
+                    await _inventory.SweepExpiredAsync(stoppingToken);
+                }
+                // An unhandled exception here would stop the whole host, so log and keep sweeping.
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogError(ex, "Expiry sweep failed");
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Expiry sweep failed");
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
         }
     }
 }
